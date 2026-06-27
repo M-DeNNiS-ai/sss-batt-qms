@@ -1,0 +1,1012 @@
+import { useState, useEffect, useCallback } from "react";
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CONSTANTS
+// ─────────────────────────────────────────────────────────────────────────────
+const TECHNICIANS = [
+  "Amara K.", "Bongani M.", "Chidi O.",
+  "Fatima S.", "Kwame A.", "Lerato N.",
+];
+const DEFECT_TYPES = [
+  "Cell imbalance", "BMS fault", "Connector failure",
+  "Firmware error", "Housing crack", "Charge anomaly",
+  "Capacity below spec", "Temperature fault",
+];
+const MODELS = ["Spiro Ara", "Spiro Tuma", "Spiro Yego"];
+const ROOT_CAUSES = [
+  "Assembly error", "Component defect", "Software bug",
+  "Operator error", "Transport damage", "Design issue", "Calibration drift",
+];
+const SEVERITIES = ["Low", "Medium", "High", "Critical"];
+const STATUSES = ["Open", "In Progress", "Resolved", "Closed"];
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SEEDED RANDOM (stable across renders)
+// ─────────────────────────────────────────────────────────────────────────────
+function seededRng(seed) {
+  let s = seed;
+  return () => {
+    s = (s * 1664525 + 1013904223) & 0xffffffff;
+    return (s >>> 0) / 4294967296;
+  };
+}
+
+function buildData() {
+  const rng = seededRng(42);
+  const rnd = (min, max) => Math.floor(rng() * (max - min + 1)) + min;
+  const pick = (arr) => arr[Math.floor(rng() * arr.length)];
+
+  const baseDate = new Date("2026-06-27");
+  const dateStr = (daysAgo) => {
+    const d = new Date(baseDate);
+    d.setDate(d.getDate() - daysAgo);
+    return d.toISOString().slice(0, 10);
+  };
+  const serial = (n) => `SPR-${String(n).padStart(5, "0")}`;
+
+  const inspections = Array.from({ length: 80 }, (_, i) => {
+    const v = rnd(0, 9) < 8 ? "Pass" : "Fail";
+    const c = rnd(0, 9) < 7 ? "Pass" : "Fail";
+    const b = rnd(0, 9) < 8 ? "Pass" : "Fail";
+    const p = rnd(0, 9) < 9 ? "Pass" : "Fail";
+    return {
+      id: i + 1,
+      serial: serial(1000 + i),
+      date: dateStr(rnd(0, 30)),
+      model: pick(MODELS),
+      technician: pick(TECHNICIANS),
+      voltageCheck: v,
+      cellBalance: c,
+      bmsCheck: b,
+      physicalInspection: p,
+      chargeLevel: rnd(60, 100),
+      result: [v, c, b, p].includes("Fail") ? "Fail" : "Pass",
+    };
+  });
+
+  const failures = inspections.filter((r) => r.result === "Fail");
+
+  const defects = Array.from({ length: 28 }, (_, i) => {
+    const ref = failures[i % failures.length];
+    return {
+      id: `DFT-${String(i + 1).padStart(4, "0")}`,
+      date: dateStr(rnd(0, 30)),
+      serial: ref?.serial ?? serial(2000 + i),
+      model: ref?.model ?? pick(MODELS),
+      defectType: pick(DEFECT_TYPES),
+      rootCause: pick(ROOT_CAUSES),
+      technician: pick(TECHNICIANS),
+      severity: pick(SEVERITIES),
+      status: pick(STATUSES),
+      repairTime: rnd(15, 240),
+    };
+  });
+
+  const weeks = ["W1", "W2", "W3", "W4"].map((w) => ({
+    week: w,
+    inspected: rnd(40, 80),
+    passed: rnd(30, 68),
+    defects: rnd(3, 18),
+    repaired: rnd(2, 15),
+    avgRepairTime: rnd(30, 180),
+  }));
+
+  const sops = [
+    { id: "SOP-001", title: "Battery Incoming Inspection",  version: "v3.2", status: "Active",        owner: "Fatima S.",  reviewed: "2026-05-10", next: "2026-11-10" },
+    { id: "SOP-002", title: "Firmware Update Procedure",    version: "v2.1", status: "Active",        owner: "Chidi O.",   reviewed: "2026-04-22", next: "2026-10-22" },
+    { id: "SOP-003", title: "Charge Cycle Testing",         version: "v4.0", status: "Active",        owner: "Amara K.",   reviewed: "2026-06-01", next: "2026-12-01" },
+    { id: "SOP-004", title: "Root Cause Analysis Process",  version: "v1.5", status: "Under Review",  owner: "Bongani M.", reviewed: "2026-03-15", next: "2026-09-15" },
+    { id: "SOP-005", title: "Release & Dispatch QC",        version: "v2.8", status: "Active",        owner: "Lerato N.",  reviewed: "2026-05-28", next: "2026-11-28" },
+    { id: "SOP-006", title: "Rework & Repair Workflow",     version: "v1.9", status: "Revision Due",  owner: "Kwame A.",   reviewed: "2025-12-01", next: "2026-06-01" },
+  ];
+
+  return { inspections, defects, weeks, sops };
+}
+
+const DATA = buildData();
+
+// ─────────────────────────────────────────────────────────────────────────────
+// DESIGN TOKENS
+// ─────────────────────────────────────────────────────────────────────────────
+const C = {
+  bg:       "#060E1A",
+  surface:  "#0A1628",
+  surface2: "#0F1E35",
+  border:   "#1E3A5F",
+  blue:     "#3B82F6",
+  blueD:    "#1E6FD9",
+  green:    "#10B981",
+  amber:    "#F59E0B",
+  red:      "#EF4444",
+  purple:   "#8B5CF6",
+  text:     "#F1F5F9",
+  textMid:  "#CBD5E1",
+  textLow:  "#94A3B8",
+  textDim:  "#64748B",
+  textMute: "#475569",
+};
+
+const ROOT_COLORS = ["#3B82F6","#10B981","#F59E0B","#EF4444","#8B5CF6","#EC4899","#14B8A6"];
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SVG ICONS
+// ─────────────────────────────────────────────────────────────────────────────
+const ICONS = {
+  dashboard:  <path d="M3 3h7v7H3zm11 0h7v7h-7zM3 14h7v7H3zm11 3h2m4 0h-4m0 0V14m0 3v4" strokeLinecap="round"/>,
+  inspect:    <><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11"/></>,
+  defect:     <><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><circle cx="12" cy="16" r=".5" fill="currentColor"/></>,
+  technician: <><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/></>,
+  rca:        <><circle cx="12" cy="12" r="3"/><path d="M12 1v4M12 19v4M4.22 4.22l2.83 2.83M16.95 16.95l2.83 2.83M1 12h4M19 12h4M4.22 19.78l2.83-2.83M16.95 7.05l2.83-2.83"/></>,
+  report:     <><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14,2 14,8 20,8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></>,
+  battery:    <><rect x="1" y="7" width="18" height="10" rx="2"/><line x1="23" y1="11" x2="23" y2="13" strokeWidth="3" strokeLinecap="round"/></>,
+  filter:     <polygon points="22,3 2,3 10,12.46 10,19 14,21 14,12.46"/>,
+  download:   <><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></>,
+  refresh:    <><polyline points="23,4 23,10 17,10"/><path d="M20.49 15a9 9 0 11-2.12-9.36L23 10"/></>,
+  trend:      <><polyline points="23,6 13.5,15.5 8.5,10.5 1,18"/><polyline points="17,6 23,6 23,12"/></>,
+  workflow:   <><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 012 2v7"/><line x1="6" y1="9" x2="6" y2="21"/></>,
+  sop:        <><path d="M4 19.5A2.5 2.5 0 016.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z"/></>,
+  chevron:    <polyline points="9,18 15,12 9,6"/>,
+};
+
+function Icon({ name, size = 18, color = "currentColor" }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none"
+      stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
+      style={{ flexShrink: 0 }}>
+      {ICONS[name]}
+    </svg>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// BADGE
+// ─────────────────────────────────────────────────────────────────────────────
+const BADGE_MAP = {
+  Pass:         { bg: "#10B98118", color: C.green },
+  Fail:         { bg: "#EF444418", color: C.red   },
+  Open:         { bg: "#F59E0B18", color: C.amber  },
+  "In Progress":{ bg: "#3B82F618", color: C.blue  },
+  Resolved:     { bg: "#10B98118", color: C.green },
+  Closed:       { bg: "#47456818", color: C.textDim },
+  Low:          { bg: "#10B98118", color: C.green },
+  Medium:       { bg: "#F59E0B18", color: C.amber  },
+  High:         { bg: "#EF444418", color: C.red   },
+  Critical:     { bg: "#FF000025", color: "#FF5555" },
+  Active:       { bg: "#10B98118", color: C.green },
+  "Under Review":{ bg: "#F59E0B18", color: C.amber },
+  "Revision Due":{ bg: "#EF444418", color: C.red  },
+};
+
+function Badge({ value }) {
+  const s = BADGE_MAP[value] ?? { bg: C.border, color: C.textLow };
+  return (
+    <span style={{
+      background: s.bg, color: s.color, borderRadius: 20,
+      padding: "2px 10px", fontSize: 11, fontWeight: 600,
+      whiteSpace: "nowrap", display: "inline-block",
+    }}>{value}</span>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CARD WRAPPER
+// ─────────────────────────────────────────────────────────────────────────────
+function Card({ title, action, style = {}, children }) {
+  return (
+    <div style={{
+      background: `linear-gradient(135deg, ${C.surface2} 0%, ${C.surface} 100%)`,
+      border: `1px solid ${C.border}`,
+      borderRadius: 14,
+      padding: 22,
+      animation: "fadeIn 0.35s ease",
+      ...style,
+    }}>
+      {(title || action) && (
+        <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom: 18 }}>
+          {title && <h3 style={{ color: C.textMid, fontSize: 13, fontWeight: 700, letterSpacing:"0.04em", textTransform:"uppercase" }}>{title}</h3>}
+          {action}
+        </div>
+      )}
+      {children}
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// BATTERY KPI CARD
+// ─────────────────────────────────────────────────────────────────────────────
+function KpiCard({ label, value, pct, unit, accentColor, iconName, sub }) {
+  const [w, setW] = useState(0);
+  useEffect(() => { const t = setTimeout(() => setW(Math.min(100, Math.max(0, pct))), 120); return () => clearTimeout(t); }, [pct]);
+
+  return (
+    <div style={{
+      background: `linear-gradient(135deg, ${C.surface2} 0%, ${C.surface} 100%)`,
+      border: `1px solid ${accentColor}28`,
+      borderRadius: 14,
+      padding: "20px 22px",
+      display: "flex", flexDirection: "column", gap: 11,
+      position: "relative", overflow: "hidden",
+      boxShadow: `0 4px 28px ${accentColor}18`,
+      animation: "fadeIn 0.4s ease",
+    }}>
+      {/* glow blob */}
+      <div style={{ position:"absolute", top:0, right:0, width:70, height:70,
+        background: `${accentColor}20`, borderRadius:"0 14px 0 100%", filter:"blur(18px)", pointerEvents:"none" }} />
+
+      <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center" }}>
+        <span style={{ color: C.textDim, fontSize: 11, fontWeight: 700, letterSpacing:"0.09em", textTransform:"uppercase" }}>{label}</span>
+        <Icon name={iconName} size={15} color={accentColor} />
+      </div>
+
+      <div style={{ display:"flex", alignItems:"baseline", gap: 5 }}>
+        <span style={{ color: C.text, fontSize: 30, fontWeight: 900, lineHeight: 1 }}>
+          {typeof value === "number" ? value.toLocaleString() : value}
+        </span>
+        {unit && <span style={{ color: C.textDim, fontSize: 12 }}>{unit}</span>}
+      </div>
+
+      {/* battery bar */}
+      <div style={{ display:"flex", alignItems:"center", gap: 8 }}>
+        {/* battery shell */}
+        <div style={{ flex:1, position:"relative" }}>
+          <div style={{ height: 8, background: C.border, borderRadius: 4, overflow:"hidden" }}>
+            <div style={{
+              height:"100%", width:`${w}%`,
+              background: `linear-gradient(90deg, ${accentColor}70, ${accentColor})`,
+              borderRadius: 4,
+              transition:"width 1.1s cubic-bezier(.4,0,.2,1)",
+              boxShadow: `0 0 10px ${accentColor}60`,
+            }} />
+          </div>
+        </div>
+        <span style={{ color: accentColor, fontSize: 11, fontWeight: 800, minWidth: 30, textAlign:"right" }}>{Math.round(w)}%</span>
+      </div>
+
+      {sub && <span style={{ color: C.textMute, fontSize: 11 }}>{sub}</span>}
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// LINE CHART (pure SVG, responsive via viewBox)
+// ─────────────────────────────────────────────────────────────────────────────
+function LineChart({ data, keys, colors, height = 150 }) {
+  const W = 560, H = height;
+  const pad = { top: 14, right: 10, bottom: 26, left: 32 };
+  const cw = W - pad.left - pad.right;
+  const ch = H - pad.top - pad.bottom;
+
+  const allVals = keys.flatMap((k) => data.map((d) => d[k]));
+  const maxV = Math.max(...allVals) * 1.18 || 1;
+
+  const xPos = (i) => pad.left + (i / Math.max(data.length - 1, 1)) * cw;
+  const yPos = (v) => pad.top + ch - (v / maxV) * ch;
+  const pathD = (key) => data.map((d, i) => `${i === 0 ? "M" : "L"}${xPos(i).toFixed(1)},${yPos(d[key]).toFixed(1)}`).join(" ");
+
+  const gridLines = [0, 0.25, 0.5, 0.75, 1];
+
+  return (
+    <svg width="100%" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet">
+      {gridLines.map((t) => (
+        <g key={t}>
+          <line x1={pad.left} x2={W - pad.right}
+            y1={pad.top + t * ch} y2={pad.top + t * ch}
+            stroke={C.border} strokeWidth="1" />
+          <text x={pad.left - 4} y={pad.top + t * ch + 4}
+            fill={C.textDim} fontSize="9" textAnchor="end">
+            {Math.round(maxV * (1 - t))}
+          </text>
+        </g>
+      ))}
+      {data.map((d, i) => (
+        <text key={i} x={xPos(i)} y={H - 5}
+          fill={C.textMute} fontSize="9" textAnchor="middle">{d.week}</text>
+      ))}
+      {keys.map((k, ki) => (
+        <g key={k}>
+          <path d={pathD(k)} fill="none" stroke={colors[ki]} strokeWidth="2.5"
+            strokeLinejoin="round" strokeLinecap="round" />
+          {data.map((d, i) => (
+            <circle key={i} cx={xPos(i)} cy={yPos(d[k])} r="3.5"
+              fill={colors[ki]} stroke={C.surface} strokeWidth="1.5" />
+          ))}
+        </g>
+      ))}
+    </svg>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// BAR CHART
+// ─────────────────────────────────────────────────────────────────────────────
+function BarChart({ data, valueKey, labelKey, color = C.blue, height = 130 }) {
+  const max = Math.max(...data.map((d) => d[valueKey]), 1);
+  return (
+    <div style={{ display:"flex", alignItems:"flex-end", gap: 6, height, paddingTop: 16 }}>
+      {data.map((d, i) => (
+        <div key={i} style={{ flex:1, display:"flex", flexDirection:"column", alignItems:"center", gap: 4, height:"100%", justifyContent:"flex-end" }}>
+          <span style={{ color: C.textDim, fontSize: 9, fontWeight:600 }}>{d[valueKey]}</span>
+          <div style={{
+            width:"100%",
+            height:`${(d[valueKey] / max) * 72}%`,
+            background: `linear-gradient(180deg, ${color}, ${color}55)`,
+            borderRadius:"4px 4px 0 0",
+            boxShadow: `0 0 10px ${color}35`,
+            transition:"height 0.9s cubic-bezier(.4,0,.2,1)",
+            minHeight: 3,
+          }} />
+          <span style={{ color: C.textMute, fontSize: 9, whiteSpace:"nowrap", overflow:"hidden", maxWidth:"100%", textAlign:"center" }}>
+            {d[labelKey]}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// DONUT CHART
+// ─────────────────────────────────────────────────────────────────────────────
+function DonutChart({ segments, size = 110, label }) {
+  const total = segments.reduce((a, s) => a + s.value, 0) || 1;
+  const R = 38, cx = 55, cy = 55;
+  const circ = 2 * Math.PI * R;
+  let offset = 0;
+
+  return (
+    <svg width={size} height={size} viewBox="0 0 110 110">
+      <circle cx={cx} cy={cy} r={R} fill="none" stroke={C.border} strokeWidth="18" />
+      {segments.map((s, i) => {
+        const pct = s.value / total;
+        const dash = pct * circ;
+        const dashOff = -offset * circ + circ / 4;
+        offset += pct;
+        return (
+          <circle key={i} cx={cx} cy={cy} r={R} fill="none"
+            stroke={s.color} strokeWidth="18"
+            strokeDasharray={`${dash} ${circ - dash}`}
+            strokeDashoffset={dashOff}
+          />
+        );
+      })}
+      <text x={cx} y={cy - 5} textAnchor="middle" fill={C.text} fontSize="14" fontWeight="800">{total}</text>
+      {label && <text x={cx} y={cy + 10} textAnchor="middle" fill={C.textDim} fontSize="8">{label}</text>}
+    </svg>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// LEGEND ROW
+// ─────────────────────────────────────────────────────────────────────────────
+function Legend({ items }) {
+  return (
+    <div style={{ display:"flex", flexWrap:"wrap", gap:"8px 16px", marginTop: 10 }}>
+      {items.map(([color, label]) => (
+        <span key={label} style={{ display:"flex", alignItems:"center", gap: 5, color: C.textDim, fontSize: 11 }}>
+          <span style={{ width:8, height:8, borderRadius:"50%", background: color, display:"inline-block", flexShrink:0 }} />
+          {label}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// FILTER BAR
+// ─────────────────────────────────────────────────────────────────────────────
+function FilterBar({ filters, values, onChange }) {
+  return (
+    <div style={{ display:"flex", flexWrap:"wrap", gap: 10, marginBottom: 18 }}>
+      {filters.map((f) => (
+        <div key={f.key} style={{ display:"flex", alignItems:"center", gap: 6 }}>
+          <Icon name="filter" size={12} color={C.blueD} />
+          <select
+            value={values[f.key] ?? ""}
+            onChange={(e) => onChange({ ...values, [f.key]: e.target.value })}
+            style={{
+              background: C.surface2, border:`1px solid ${C.border}`,
+              color: C.textLow, borderRadius: 8,
+              padding:"5px 10px", fontSize: 12, cursor:"pointer",
+            }}
+          >
+            <option value="">{f.label}: All</option>
+            {f.options.map((o) => <option key={o} value={o}>{o}</option>)}
+          </select>
+        </div>
+      ))}
+      {Object.values(values).some(Boolean) && (
+        <button onClick={() => onChange({})} style={{
+          background: C.border, color: C.textLow, border:"none", borderRadius:8,
+          padding:"5px 12px", fontSize:11, cursor:"pointer", fontWeight:600,
+        }}>✕ Clear</button>
+      )}
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// DATA TABLE
+// ─────────────────────────────────────────────────────────────────────────────
+const BTN = {
+  background: C.surface2, color: C.textLow, border:`1px solid ${C.border}`,
+  borderRadius: 7, padding:"5px 14px", cursor:"pointer", fontSize: 11, fontWeight: 600,
+};
+
+function DataTable({ cols, rows, pageSize = 12 }) {
+  const [page, setPage] = useState(0);
+  const pages = Math.max(1, Math.ceil(rows.length / pageSize));
+  const slice = rows.slice(page * pageSize, page * pageSize + pageSize);
+
+  // reset page if rows change
+  useEffect(() => { setPage(0); }, [rows.length]);
+
+  return (
+    <div>
+      <div style={{ overflowX:"auto" }}>
+        <table style={{ width:"100%", borderCollapse:"collapse", fontSize: 12 }}>
+          <thead>
+            <tr>
+              {cols.map((c) => (
+                <th key={c.key} style={{
+                  padding:"10px 14px", textAlign:"left",
+                  color: C.textDim, fontWeight: 700, fontSize: 10,
+                  letterSpacing:"0.07em", textTransform:"uppercase",
+                  borderBottom:`1px solid ${C.border}`, whiteSpace:"nowrap",
+                }}>{c.label}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {slice.map((row, i) => (
+              <tr key={i} style={{
+                borderBottom:`1px solid ${C.border}22`,
+                transition:"background 0.15s",
+              }}
+                onMouseEnter={(e) => e.currentTarget.style.background = `${C.border}18`}
+                onMouseLeave={(e) => e.currentTarget.style.background = "transparent"}
+              >
+                {cols.map((c) => (
+                  <td key={c.key} style={{ padding:"9px 14px", color: C.textMid, whiteSpace:"nowrap" }}>
+                    {c.badge
+                      ? <Badge value={row[c.key]} />
+                      : c.render
+                        ? c.render(row[c.key], row)
+                        : row[c.key]}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {pages > 1 && (
+        <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", paddingTop: 14, fontSize: 12, color: C.textDim }}>
+          <span>{rows.length} records · page {page + 1} of {pages}</span>
+          <div style={{ display:"flex", gap: 6 }}>
+            <button style={BTN} disabled={page === 0} onClick={() => setPage(0)}>«</button>
+            <button style={BTN} disabled={page === 0} onClick={() => setPage((p) => p - 1)}>‹ Prev</button>
+            <button style={BTN} disabled={page >= pages - 1} onClick={() => setPage((p) => p + 1)}>Next ›</button>
+            <button style={BTN} disabled={page >= pages - 1} onClick={() => setPage(pages - 1)}>»</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// STAT MINI
+// ─────────────────────────────────────────────────────────────────────────────
+function StatBox({ label, value, color }) {
+  return (
+    <div style={{ textAlign:"center", background: C.bg, borderRadius: 9, padding:"10px 6px" }}>
+      <div style={{ color, fontSize: 18, fontWeight: 800, lineHeight:1 }}>{value}</div>
+      <div style={{ color: C.textMute, fontSize: 10, marginTop: 4 }}>{label}</div>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// PAGES
+// ─────────────────────────────────────────────────────────────────────────────
+function PageDashboard({ data }) {
+  const { inspections, defects, weeks } = data;
+  const passed     = inspections.filter((r) => r.result === "Pass").length;
+  const failed     = inspections.filter((r) => r.result === "Fail").length;
+  const passRate   = Math.round((passed / inspections.length) * 100);
+  const openDefs   = defects.filter((d) => ["Open","In Progress"].includes(d.status)).length;
+  const avgRepair  = Math.round(defects.reduce((a, d) => a + d.repairTime, 0) / defects.length);
+
+  const rcCounts = ROOT_CAUSES.map((rc, i) => ({
+    cause: rc, value: defects.filter((d) => d.rootCause === rc).length, color: ROOT_COLORS[i],
+  }));
+
+  const defTypeCounts = DEFECT_TYPES.map((dt) => ({
+    type: dt.length > 14 ? dt.slice(0, 13) + "…" : dt,
+    count: defects.filter((d) => d.defectType === dt).length,
+  })).sort((a, b) => b.count - a.count).slice(0, 7);
+
+  const techRates = ["Amara K.","Bongani M.","Chidi O.","Fatima S.","Kwame A.","Lerato N."].map((t) => {
+    const ins = inspections.filter((r) => r.technician === t);
+    return { name: t.split(" ")[0], rate: ins.length ? Math.round(ins.filter((r) => r.result === "Pass").length / ins.length * 100) : 0 };
+  });
+
+  const kpiCards = [
+    { label:"Units Inspected",  value: inspections.length, pct: Math.round(inspections.length / 100 * 100), unit:"units", color: C.blue,   icon:"inspect",    sub:"This period" },
+    { label:"Pass Rate",        value: passRate,            pct: passRate,                                   unit:"%",     color: C.green,  icon:"trend",      sub:`${passed} passed / ${failed} failed` },
+    { label:"Open Defects",     value: openDefs,            pct: Math.round(openDefs / defects.length * 100),unit:"active",color: C.amber,  icon:"defect",     sub:`${defects.length} total logged` },
+    { label:"Avg Repair Time",  value: avgRepair,           pct: Math.round(avgRepair / 240 * 100),          unit:"min",   color: C.purple, icon:"workflow",   sub:"Target ≤ 90 min" },
+    { label:"Defect Rate",      value: failed,              pct: 100 - passRate,                             unit:"units", color: C.red,    icon:"battery",    sub:`${100 - passRate}% of total` },
+  ];
+
+  return (
+    <div style={{ display:"flex", flexDirection:"column", gap: 18 }}>
+      {/* KPI cards */}
+      <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fit, minmax(190px, 1fr))", gap: 14 }}>
+        {kpiCards.map((k) => (
+          <KpiCard key={k.label} label={k.label} value={k.value}
+            pct={k.pct} unit={k.unit} accentColor={k.color}
+            iconName={k.icon} sub={k.sub} />
+        ))}
+      </div>
+
+      {/* Line + Donut */}
+      <div style={{ display:"grid", gridTemplateColumns:"2fr 1fr", gap: 14 }}>
+        <Card title="Weekly Inspection Trend">
+          <LineChart data={weeks} keys={["inspected","passed","defects"]}
+            colors={[C.blue, C.green, C.red]} height={155} />
+          <Legend items={[[C.blue,"Inspected"],[C.green,"Passed"],[C.red,"Defects"]]} />
+        </Card>
+        <Card title="Root Cause Split">
+          <div style={{ display:"flex", flexDirection:"column", alignItems:"center", gap: 10 }}>
+            <DonutChart segments={rcCounts} size={120} label="defects" />
+            <div style={{ width:"100%", display:"flex", flexDirection:"column", gap: 3 }}>
+              {rcCounts.map((r) => (
+                <div key={r.cause} style={{ display:"flex", justifyContent:"space-between", padding:"3px 0", borderBottom:`1px solid ${C.border}22` }}>
+                  <span style={{ color: C.textDim, fontSize: 11, display:"flex", alignItems:"center", gap: 5 }}>
+                    <span style={{ width:7, height:7, borderRadius:2, background: r.color, display:"inline-block", flexShrink:0 }} />
+                    {r.cause}
+                  </span>
+                  <span style={{ color: C.textMid, fontSize: 11, fontWeight:700 }}>{r.value}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </Card>
+      </div>
+
+      {/* Bar charts */}
+      <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap: 14 }}>
+        <Card title="Top Defect Types">
+          <BarChart data={defTypeCounts} valueKey="count" labelKey="type" color={C.red} height={135} />
+        </Card>
+        <Card title="Technician Pass Rates (%)">
+          <BarChart data={techRates} valueKey="rate" labelKey="name" color={C.green} height={135} />
+        </Card>
+      </div>
+    </div>
+  );
+}
+
+function PageInspection({ data }) {
+  const [f, setF] = useState({});
+  const rows = data.inspections.filter((r) => {
+    if (f.model && r.model !== f.model) return false;
+    if (f.technician && r.technician !== f.technician) return false;
+    if (f.result && r.result !== f.result) return false;
+    return true;
+  });
+  return (
+    <div>
+      <FilterBar filters={[
+        { key:"model",      label:"Model",      options: MODELS },
+        { key:"technician", label:"Technician", options: TECHNICIANS },
+        { key:"result",     label:"Result",     options: ["Pass","Fail"] },
+      ]} values={f} onChange={setF} />
+      <Card title={`Inspection Register — ${rows.length} records`}>
+        <DataTable rows={rows} cols={[
+          { key:"id",                  label:"#",           render:(v) => `#${v}` },
+          { key:"date",                label:"Date" },
+          { key:"serial",              label:"Serial No." },
+          { key:"model",               label:"Model" },
+          { key:"technician",          label:"Technician" },
+          { key:"voltageCheck",        label:"Voltage",  badge: true },
+          { key:"cellBalance",         label:"Cell Bal.", badge: true },
+          { key:"bmsCheck",            label:"BMS",       badge: true },
+          { key:"physicalInspection",  label:"Physical",  badge: true },
+          { key:"chargeLevel",         label:"Charge",    render:(v) => `${v}%` },
+          { key:"result",              label:"Result",    badge: true },
+        ]} />
+      </Card>
+    </div>
+  );
+}
+
+function PageDefects({ data }) {
+  const [f, setF] = useState({});
+  const rows = data.defects.filter((d) => {
+    if (f.severity   && d.severity   !== f.severity)   return false;
+    if (f.status     && d.status     !== f.status)     return false;
+    if (f.defectType && d.defectType !== f.defectType) return false;
+    return true;
+  });
+  return (
+    <div>
+      <FilterBar filters={[
+        { key:"severity",   label:"Severity", options: SEVERITIES },
+        { key:"status",     label:"Status",   options: STATUSES },
+        { key:"defectType", label:"Type",     options: DEFECT_TYPES },
+      ]} values={f} onChange={setF} />
+      <Card title={`Defect Register — ${rows.length} records`}>
+        <DataTable rows={rows} cols={[
+          { key:"id",          label:"Defect ID" },
+          { key:"date",        label:"Date" },
+          { key:"serial",      label:"Serial" },
+          { key:"model",       label:"Model" },
+          { key:"defectType",  label:"Defect Type" },
+          { key:"severity",    label:"Severity",   badge: true },
+          { key:"rootCause",   label:"Root Cause" },
+          { key:"technician",  label:"Technician" },
+          { key:"status",      label:"Status",     badge: true },
+          { key:"repairTime",  label:"Repair",     render:(v) => `${v} min` },
+        ]} />
+      </Card>
+    </div>
+  );
+}
+
+function PageRCA({ data }) {
+  const rcCounts = ROOT_CAUSES.map((rc, i) => ({
+    cause: rc, value: data.defects.filter((d) => d.rootCause === rc).length, color: ROOT_COLORS[i],
+  }));
+  const defTypeCounts = DEFECT_TYPES.map((dt) => ({
+    type: dt.length > 14 ? dt.slice(0, 13) + "…" : dt,
+    count: data.defects.filter((d) => d.defectType === dt).length,
+  })).sort((a, b) => b.count - a.count);
+
+  return (
+    <div style={{ display:"flex", flexDirection:"column", gap: 16 }}>
+      <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fit, minmax(170px, 1fr))", gap: 12 }}>
+        {rcCounts.map((r) => (
+          <Card key={r.cause} style={{ borderColor:`${r.color}30`, padding:16 }}>
+            <div style={{ color: r.color, fontSize: 26, fontWeight:900 }}>{r.value}</div>
+            <div style={{ color: C.textLow, fontSize: 12, marginTop: 4 }}>{r.cause}</div>
+            <div style={{ height:4, background: C.border, borderRadius:2, marginTop:10 }}>
+              <div style={{ height:"100%", width:`${(r.value / data.defects.length)*100}%`, background: r.color, borderRadius:2 }} />
+            </div>
+          </Card>
+        ))}
+      </div>
+      <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap: 14 }}>
+        <Card title="Root Cause Distribution">
+          <div style={{ display:"flex", alignItems:"center", gap: 20 }}>
+            <DonutChart segments={rcCounts} size={150} label="defects" />
+            <div style={{ flex:1 }}>
+              {rcCounts.map((r) => (
+                <div key={r.cause} style={{ display:"flex", justifyContent:"space-between", padding:"4px 0", borderBottom:`1px solid ${C.border}22` }}>
+                  <span style={{ color: C.textDim, fontSize:12, display:"flex", alignItems:"center", gap:6 }}>
+                    <span style={{ width:8, height:8, borderRadius:2, background: r.color, display:"inline-block" }} />{r.cause}
+                  </span>
+                  <span style={{ color: C.textMid, fontSize:12, fontWeight:700 }}>{Math.round(r.value / data.defects.length * 100)}%</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </Card>
+        <Card title="Defect Type Pareto">
+          <BarChart data={defTypeCounts} valueKey="count" labelKey="type" color={C.purple} height={165} />
+        </Card>
+      </div>
+    </div>
+  );
+}
+
+function PageTechnician({ data }) {
+  const techStats = TECHNICIANS.map((t) => {
+    const ins  = data.inspections.filter((r) => r.technician === t);
+    const defs = data.defects.filter((d) => d.technician === t);
+    return {
+      name:        t,
+      inspections: ins.length,
+      passed:      ins.filter((r) => r.result === "Pass").length,
+      passRate:    ins.length ? Math.round(ins.filter((r) => r.result === "Pass").length / ins.length * 100) : 0,
+      defects:     defs.length,
+      resolved:    defs.filter((d) => ["Resolved","Closed"].includes(d.status)).length,
+      avgRepair:   defs.length ? Math.round(defs.reduce((a, d) => a + d.repairTime, 0) / defs.length) : 0,
+    };
+  });
+
+  return (
+    <div style={{ display:"flex", flexDirection:"column", gap: 16 }}>
+      <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fit, minmax(260px, 1fr))", gap: 14 }}>
+        {techStats.map((t) => {
+          const col = t.passRate >= 80 ? C.green : t.passRate >= 60 ? C.amber : C.red;
+          return (
+            <Card key={t.name}>
+              <div style={{ display:"flex", justifyContent:"space-between", alignItems:"flex-start" }}>
+                <div>
+                  <div style={{ color: C.text, fontSize:15, fontWeight:700 }}>{t.name}</div>
+                  <div style={{ color: C.textDim, fontSize:11, marginTop:2 }}>QC Technician</div>
+                </div>
+                <div style={{ textAlign:"right" }}>
+                  <div style={{ color: col, fontSize:24, fontWeight:900, lineHeight:1 }}>{t.passRate}%</div>
+                  <div style={{ color: C.textDim, fontSize:10 }}>pass rate</div>
+                </div>
+              </div>
+              <div style={{ height:6, background: C.border, borderRadius:3, margin:"14px 0 12px" }}>
+                <div style={{ height:"100%", width:`${t.passRate}%`, background: col, borderRadius:3, transition:"width 1s ease" }} />
+              </div>
+              <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr 1fr", gap:8 }}>
+                <StatBox label="Inspections" value={t.inspections} color={C.blue} />
+                <StatBox label="Defects"     value={t.defects}     color={C.red} />
+                <StatBox label="Avg Repair"  value={`${t.avgRepair}m`} color={C.purple} />
+              </div>
+            </Card>
+          );
+        })}
+      </div>
+      <Card title="Technician Comparison Table">
+        <DataTable rows={techStats} pageSize={10} cols={[
+          { key:"name",        label:"Technician" },
+          { key:"inspections", label:"Inspections" },
+          { key:"passed",      label:"Passed" },
+          { key:"passRate",    label:"Pass Rate", render:(v) => <span style={{ color: v>=80?C.green:v>=60?C.amber:C.red, fontWeight:700 }}>{v}%</span> },
+          { key:"defects",     label:"Defects Found" },
+          { key:"resolved",    label:"Resolved" },
+          { key:"avgRepair",   label:"Avg Repair (min)", render:(v) => `${v} min` },
+        ]} />
+      </Card>
+    </div>
+  );
+}
+
+function PageWorkflow({ data }) {
+  const counts = STATUSES.map((s, i) => ({
+    status: s, count: data.defects.filter((d) => d.status === s).length,
+    color: [C.amber, C.blue, C.green, C.textDim][i],
+  }));
+  return (
+    <div style={{ display:"flex", flexDirection:"column", gap: 16 }}>
+      <div style={{ display:"grid", gridTemplateColumns:"repeat(4, 1fr)", gap: 12 }}>
+        {counts.map((c) => (
+          <Card key={c.status} style={{ textAlign:"center", borderColor:`${c.color}30` }}>
+            <div style={{ color: c.color, fontSize:30, fontWeight:900 }}>{c.count}</div>
+            <div style={{ color: C.textLow, fontSize:12, marginTop:4 }}>{c.status}</div>
+          </Card>
+        ))}
+      </div>
+      <Card title="Repair & Rework Queue">
+        <DataTable rows={data.defects} cols={[
+          { key:"id",         label:"Defect ID" },
+          { key:"date",       label:"Reported" },
+          { key:"serial",     label:"Serial" },
+          { key:"defectType", label:"Issue" },
+          { key:"severity",   label:"Severity",    badge: true },
+          { key:"technician", label:"Assigned To" },
+          { key:"status",     label:"Status",      badge: true },
+          { key:"repairTime", label:"Time (min)",  render:(v) => `${v} min` },
+        ]} />
+      </Card>
+    </div>
+  );
+}
+
+function PageReports({ data }) {
+  return (
+    <div style={{ display:"flex", flexDirection:"column", gap: 16 }}>
+      <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fit, minmax(200px, 1fr))", gap: 12 }}>
+        {data.weeks.map((w, i) => (
+          <Card key={w.week} title={`Week ${i + 1}`}>
+            {[["Inspected", w.inspected, C.blue],["Passed", w.passed, C.green],
+              ["Defects", w.defects, C.red],["Avg Repair", `${w.avgRepairTime}m`, C.purple]].map(([l, v, c]) => (
+              <div key={l} style={{ display:"flex", justifyContent:"space-between", padding:"4px 0" }}>
+                <span style={{ color: C.textDim, fontSize:12 }}>{l}</span>
+                <span style={{ color: c, fontSize:12, fontWeight:700 }}>{v}</span>
+              </div>
+            ))}
+          </Card>
+        ))}
+      </div>
+      <Card title="Monthly KPI Trend">
+        <LineChart data={data.weeks} keys={["inspected","passed","defects","repaired"]}
+          colors={[C.blue, C.green, C.red, C.amber]} height={175} />
+        <Legend items={[[C.blue,"Inspected"],[C.green,"Passed"],[C.red,"Defects"],[C.amber,"Repaired"]]} />
+      </Card>
+    </div>
+  );
+}
+
+function PageSOP({ data }) {
+  const counts = [
+    ["Active",        data.sops.filter((s)=>s.status==="Active").length,        C.green],
+    ["Under Review",  data.sops.filter((s)=>s.status==="Under Review").length,  C.amber],
+    ["Revision Due",  data.sops.filter((s)=>s.status==="Revision Due").length,  C.red],
+  ];
+  return (
+    <div style={{ display:"flex", flexDirection:"column", gap: 16 }}>
+      <div style={{ display:"grid", gridTemplateColumns:"repeat(3,1fr)", gap: 12 }}>
+        {counts.map(([l, v, c]) => (
+          <Card key={l} style={{ textAlign:"center", borderColor:`${c}30` }}>
+            <div style={{ color:c, fontSize:28, fontWeight:900 }}>{v}</div>
+            <div style={{ color: C.textLow, fontSize:12, marginTop:4 }}>{l}</div>
+          </Card>
+        ))}
+      </div>
+      <Card title="SOP Version Control Register">
+        <DataTable rows={data.sops} pageSize={10} cols={[
+          { key:"id",       label:"SOP ID" },
+          { key:"title",    label:"Title" },
+          { key:"version",  label:"Version" },
+          { key:"owner",    label:"Owner" },
+          { key:"reviewed", label:"Last Review" },
+          { key:"next",     label:"Next Review" },
+          { key:"status",   label:"Status", badge: true },
+        ]} />
+      </Card>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ROOT APP
+// ─────────────────────────────────────────────────────────────────────────────
+const NAV_ITEMS = [
+  { id:"dashboard",  label:"Dashboard",              icon:"dashboard"  },
+  { id:"inspection", label:"Inspection Register",    icon:"inspect"    },
+  { id:"defects",    label:"Defect Register",        icon:"defect"     },
+  { id:"rca",        label:"Root Cause Analysis",    icon:"rca"        },
+  { id:"technician", label:"Technician Performance", icon:"technician" },
+  { id:"workflow",   label:"Repair & Rework",        icon:"workflow"   },
+  { id:"reports",    label:"KPI Reports",            icon:"report"     },
+  { id:"sop",        label:"SOP Register",           icon:"sop"        },
+];
+
+export default function App() {
+  const [page,        setPage]        = useState("dashboard");
+  const [collapsed,   setCollapsed]   = useState(false);
+  const [spinning,    setSpinning]    = useState(false);
+  const [lastRefresh, setLastRefresh] = useState(new Date());
+  const [reportSeq,   setReportSeq]   = useState(1042);
+
+  const handleRefresh = useCallback(() => {
+    setSpinning(true);
+    setTimeout(() => { setSpinning(false); setLastRefresh(new Date()); }, 1100);
+  }, []);
+
+  const handleExport = useCallback(() => {
+    const id = `RPT-${String(reportSeq).padStart(5,"0")}`;
+    setReportSeq((n) => n + 1);
+    alert(`✅ Report ${id} generated!\n\nIn a full production build this triggers a serverless PDF function on Vercel.`);
+  }, [reportSeq]);
+
+  const pageTitle = NAV_ITEMS.find((n) => n.id === page)?.label ?? "Dashboard";
+
+  const renderPage = () => {
+    switch (page) {
+      case "dashboard":  return <PageDashboard  data={DATA} />;
+      case "inspection": return <PageInspection data={DATA} />;
+      case "defects":    return <PageDefects    data={DATA} />;
+      case "rca":        return <PageRCA        data={DATA} />;
+      case "technician": return <PageTechnician data={DATA} />;
+      case "workflow":   return <PageWorkflow   data={DATA} />;
+      case "reports":    return <PageReports    data={DATA} />;
+      case "sop":        return <PageSOP        data={DATA} />;
+      default:           return <PageDashboard  data={DATA} />;
+    }
+  };
+
+  return (
+    <div style={{ minHeight:"100vh", display:"flex", background: C.bg, fontFamily:"'Inter',sans-serif" }}>
+
+      {/* ── SIDEBAR ── */}
+      <aside style={{
+        width: collapsed ? 62 : 230,
+        background: `linear-gradient(180deg, ${C.surface} 0%, ${C.bg} 100%)`,
+        borderRight: `1px solid ${C.border}`,
+        display:"flex", flexDirection:"column",
+        transition:"width 0.28s ease",
+        overflow:"hidden", flexShrink:0, zIndex:20,
+      }}>
+        {/* Logo */}
+        <button
+          onClick={() => setCollapsed((c) => !c)}
+          style={{
+            display:"flex", alignItems:"center", gap:10,
+            padding:"18px 14px 16px",
+            borderBottom:`1px solid ${C.border}`,
+            background:"transparent", border:"none", cursor:"pointer",
+            width:"100%", textAlign:"left",
+          }}
+        >
+          {/* battery logo */}
+          <div style={{
+            width:34, height:34, borderRadius:9, flexShrink:0,
+            background:"linear-gradient(135deg, #1E6FD9, #10B981)",
+            display:"flex", alignItems:"center", justifyContent:"center",
+          }}>
+            <Icon name="battery" size={17} color="#fff" />
+          </div>
+          {!collapsed && (
+            <div>
+              <div style={{ color: C.text, fontSize:15, fontWeight:900, letterSpacing:"0.04em" }}>SPIRO</div>
+              <div style={{ color: C.blueD, fontSize:9, letterSpacing:"0.18em", fontWeight:700 }}>QC MANAGEMENT</div>
+            </div>
+          )}
+        </button>
+
+        {/* Nav links */}
+        <nav style={{ flex:1, padding:"10px 0", overflowY:"auto" }}>
+          {NAV_ITEMS.map((item) => {
+            const active = page === item.id;
+            return (
+              <button key={item.id}
+                onClick={() => setPage(item.id)}
+                title={collapsed ? item.label : undefined}
+                style={{
+                  display:"flex", alignItems:"center", gap:12,
+                  padding: collapsed ? "11px 18px" : "11px 14px",
+                  margin:"2px 8px", width:"calc(100% - 16px)",
+                  background: active ? `linear-gradient(90deg, ${C.blueD}28, ${C.blueD}0c)` : "transparent",
+                  borderLeft: `2px solid ${active ? C.blue : "transparent"}`,
+                  borderRight:"none", borderTop:"none", borderBottom:"none",
+                  borderRadius: "0 9px 9px 0",
+                  color: active ? "#93C5FD" : C.textDim,
+                  fontSize:13, fontWeight: active ? 600 : 400,
+                  cursor:"pointer", whiteSpace:"nowrap",
+                  transition:"all 0.18s",
+                }}
+                onMouseEnter={(e) => { if (!active) e.currentTarget.style.color = C.textLow; }}
+                onMouseLeave={(e) => { if (!active) e.currentTarget.style.color = C.textDim; }}
+              >
+                <Icon name={item.icon} size={17} />
+                {!collapsed && item.label}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Footer */}
+        {!collapsed && (
+          <div style={{ padding:"14px 16px", borderTop:`1px solid ${C.border}` }}>
+            <div style={{ color: C.textMute, fontSize:10, letterSpacing:"0.07em", textTransform:"uppercase" }}>Data Recording Officer</div>
+            <div style={{ color: C.textLow, fontSize:12, marginTop:2 }}>Quality Control Dept.</div>
+          </div>
+        )}
+      </aside>
+
+      {/* ── MAIN ── */}
+      <main style={{ flex:1, overflowY:"auto", padding:"26px 28px 48px", minWidth:0 }}>
+
+        {/* Top bar */}
+        <div style={{ display:"flex", justifyContent:"space-between", alignItems:"flex-start", marginBottom:24, gap:12 }}>
+          <div>
+            <h1 style={{ color: C.text, fontSize:21, fontWeight:900, margin:0 }}>{pageTitle}</h1>
+            <p style={{ color: C.textMute, fontSize:12, margin:"5px 0 0" }}>
+              Refreshed {lastRefresh.toLocaleTimeString()} &nbsp;·&nbsp; Report #{String(reportSeq).padStart(5,"0")}
+            </p>
+          </div>
+          <div style={{ display:"flex", gap:8, flexShrink:0 }}>
+            <button onClick={handleRefresh}
+              style={{ ...BTN, display:"flex", alignItems:"center", gap:6, padding:"8px 14px", fontSize:12 }}>
+              <span style={{ display:"inline-block", animation: spinning ? "spin 0.9s linear infinite" : "none" }}>
+                <Icon name="refresh" size={14} />
+              </span>
+              Refresh
+            </button>
+            <button onClick={handleExport}
+              style={{ display:"flex", alignItems:"center", gap:6, padding:"8px 16px", fontSize:12,
+                background:`linear-gradient(90deg, ${C.blueD}, #1048A0)`,
+                color:"#fff", border:"none", borderRadius:8, cursor:"pointer", fontWeight:700,
+              }}>
+              <Icon name="download" size={14} color="#fff" /> Export PDF
+            </button>
+          </div>
+        </div>
+
+        {/* Page content */}
+        {renderPage()}
+      </main>
+    </div>
+  );
+}
